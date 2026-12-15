@@ -824,96 +824,58 @@ function openCard(){
 
 function esc(s){return String(s).replace(/[&<>"']/g,function(m){return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#039;"}[m]})}
 
-/* ===== SỔ LƯU BÚT ONLINE =====
-   Dùng một kho dữ liệu online chung để mọi người mở thiệp đều thấy cùng lời nhắn.
-   Có cache localStorage để thiệp vẫn hiện được dữ liệu cũ khi mạng chập chờn.
-*/
-var ONLINE_NOTES_API = "https://jsoning.com/api/kyyeu_vudhuynotes_2027_a6_9f3d7b2c";
+var SUPABASE_URL = "https://aiypizdaciyhbmmnkhuc.supabase.co";
+var SUPABASE_KEY = "sb_publishable_Q1jxUIaB-ZMLyhggQvM4NQ_8GHGXmjJ";
+var NOTES_API = SUPABASE_URL + "/rest/v1/notes";
 
-function normalizeOnlineNotes(data){
-  var notes=[];
-  if(Array.isArray(data)) notes=data;
-  else if(data && Array.isArray(data.value)) notes=data.value;
-  else if(data && typeof data==="object"){
-    if(data.msg) notes=[data];
-    else if(data.value && typeof data.value==="object" && !Array.isArray(data.value)){
-      notes=[data.value];
-    }
+function supabaseHeaders(extra){
+  var h = {
+    "apikey": SUPABASE_KEY,
+    "Content-Type": "application/json"
+  };
+  if(extra){
+    Object.keys(extra).forEach(function(k){h[k]=extra[k]});
   }
-  return notes.filter(function(n){
-    var m=n && String(n.msg||"").trim();
-    return m!=="" && m.toLowerCase()!=="hihi";
-  });
-}
-
-function renderNotes(notesOverride){
-  var box=el("notes");if(!box)return;
-  var notes;
-  if(Array.isArray(notesOverride)){
-    notes=notesOverride;
-  }else{
-    notes=[];try{notes=JSON.parse(getStorage("kyyeu_notes")||"[]")}catch(e){}
-  }
-  notes=normalizeOnlineNotes(notes);
-  setStorage("kyyeu_notes",JSON.stringify(notes));
-  if(!notes.length){
-    box.innerHTML='<div class="empty"><strong>Chưa có lời chúc nào...</strong><br><br>HÃY LÀ NGƯỜI ĐẦU TIÊN</div>';
-    return;
-  }
-  box.innerHTML=notes.map(function(n){
-    return '<div style="text-align:left;padding:16px;border-bottom:1px solid #dbeaf0"><span>'+esc(n.msg||"").replace(/\n/g,"<br>")+'</span></div>';
-  }).join("");
+  return h;
 }
 
 async function loadOnlineNotes(){
   try{
-    var res=await fetch(ONLINE_NOTES_API+"/notes?ts="+Date.now(),{
-      method:"GET",
-      cache:"no-store"
-    });
-    if(!res.ok) throw new Error("GET "+res.status);
-    var data=await res.json();
-    var notes=normalizeOnlineNotes(data);
-    renderNotes(notes);
-    return notes;
+    var res = await fetch(
+      NOTES_API + "?select=id,msg,created_at&order=created_at.asc",
+      {method:"GET", headers:supabaseHeaders()}
+    );
+    if(!res.ok) throw new Error("HTTP " + res.status);
+    var onlineNotes = await res.json();
+    renderNotes(onlineNotes);
+    setStorage("kyyeu_notes", JSON.stringify(onlineNotes));
   }catch(e){
+    console.warn("Không thể tải lời nhắn online:", e);
     renderNotes();
-    return null;
   }
 }
 
-async function saveOnlineNotes(notes){
-  var res=await fetch(ONLINE_NOTES_API+"/notes",{
-    method:"PUT",
-    headers:{"Content-Type":"application/json"},
-    body:JSON.stringify(notes)
+function renderNotes(onlineNotes){
+  var box=el("notes");if(!box)return;
+  var notes = Array.isArray(onlineNotes) ? onlineNotes : [];
+  if(!Array.isArray(onlineNotes)){
+    try{notes=JSON.parse(getStorage("kyyeu_notes")||"[]")}catch(e){notes=[]}
+  }
+  var cleaned=notes.filter(function(n){
+    var m=n && String(n.msg||"").trim();
+    return m!=="" && m.toLowerCase()!=="hihi";
   });
-  if(!res.ok) throw new Error("PUT "+res.status);
-  return true;
-}
-
-async function clearAllNotesOnline(){
-  try{
-    var res=await fetch(ONLINE_NOTES_API+"/notes",{
-      method:"PUT",
-      headers:{"Content-Type":"application/json"},
-      body:"[]"
-    });
-    if(!res.ok) throw new Error("CLEAR "+res.status);
-    renderNotes([]);
-    return true;
-  }catch(e){
-    return false;
-  }
-}
-
-async function clearAllNotes(){
-  if(!confirm("Xóa toàn bộ sổ lưu bút online?"))return;
-  var ok=await clearAllNotesOnline();
-  if(!ok){
-    alert("Không thể kết nối máy chủ. Sổ lưu bút chưa bị xóa.");
+  if(!cleaned.length){
+    box.innerHTML='<div class="empty"><strong>Chưa có lời chúc nào...</strong><br><br>HÃY LÀ NGƯỜI ĐẦU TIÊN</div>';
     return;
   }
+  box.innerHTML=cleaned.map(function(n){
+    return '<div style="text-align:left;padding:16px;border-bottom:1px solid #dbeaf0"><span>'+esc(n.msg||"").replace(/\n/g,"<br>")+'</span></div>';
+  }).join("");
+}
+
+function clearAllNotes(){
+  removeStorage("kyyeu_notes");
   for(var tIdx=1;tIdx<=3;tIdx++){
     (function(idx){
       ["fTlTime","fTlTitle","fTlDesc","fTlQuote"].forEach(function(prefix){
@@ -927,23 +889,34 @@ async function clearAllNotes(){
       });
     })(tIdx);
   }
+  renderNotes();
 }
 
 async function saveWish(){
   var msg=val("guestMsg").trim();
   if(!msg){alert("Nhập lời nhắn trước nhé!");return}
 
-  var notes=await loadOnlineNotes();
-  if(!Array.isArray(notes)) notes=[];
+  var btn=el("saveWishBtn");
+  if(btn)btn.disabled=true;
 
-  notes.push({msg:msg,createdAt:new Date().toISOString()});
   try{
-    await saveOnlineNotes(notes);
-    setStorage("kyyeu_notes",JSON.stringify(notes));
-    renderNotes(notes);
+    var res = await fetch(NOTES_API, {
+      method:"POST",
+      headers:supabaseHeaders({"Prefer":"return=representation"}),
+      body:JSON.stringify({msg:msg})
+    });
+    if(!res.ok){
+      var detail="";
+      try{detail=await res.text()}catch(e){}
+      throw new Error("HTTP " + res.status + (detail ? " - " + detail : ""));
+    }
     el("guestMsg").value="";
+    await loadOnlineNotes();
   }catch(e){
-    alert("Không thể lưu lời nhắn lúc này. Kiểm tra mạng rồi thử lại nhé!");
+    console.error("Không thể lưu lời nhắn:", e);
+    alert("Không thể lưu lời nhắn lúc này. Kiểm tra kết nối hoặc cấu hình Supabase nhé!");
+  }finally{
+    if(btn)btn.disabled=false;
   }
 }
 
@@ -1281,13 +1254,8 @@ function init(){
     })(tIdx);
   }
   renderNotes();
-}
-
-/* Đồng bộ sổ lưu bút ngay khi mở thiệp và định kỳ mỗi 12 giây. */
-setTimeout(function(){
   loadOnlineNotes();
-  setInterval(loadOnlineNotes,12000);
-},300);
+}
 
 if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",init);
 else init();
